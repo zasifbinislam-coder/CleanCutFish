@@ -141,3 +141,20 @@ Hook bKash & Nagad **Tokenized Checkout** APIs into `app/checkout/page.js` — r
 - Free Dhaka delivery threshold: ৳1,500.
 
 — Built with care for the people who actually cook. 🐟
+
+## Order security (server-side checkout)
+
+Orders are created only by `POST /api/orders`, which recomputes prices, coupon,
+delivery and total from `data/products.json` + `data/coupons.json`, reserves
+stock atomically (`reserve_stock`) and inserts with the service-role key.
+
+Deploy order:
+1. Set `SUPABASE_SERVICE_ROLE_KEY` (server-only) in Vercel.
+2. Deploy this code.
+3. Set real product stock in Admin (imported rows have `stock = 0`).
+4. Run `supabase/migrations/0006_server_side_orders.sql` (removes browser INSERT on `orders`).
+5. Place a test order as guest and as a logged-in user.
+
+`/api/order-status` now requires an admin session token and reads the recipient
+from the stored order. `/api/order-placed` was removed (it let anyone send
+arbitrary email).

@@ -138,61 +138,44 @@ export function AuthProvider({ children }) {
 
     // -- orders --
     async placeOrder(order) {
-      if (!supabase) throw new Error("Supabase not configured.");
-      const id = "CCF-" + Math.random().toString(36).slice(2, 7).toUpperCase();
-      const row = {
-        id,
-        user_id: user?.id || null,
-        user_email: user?.email || order.email || "guest",
-        name: order.name, phone: order.phone, email: order.email || null,
-        address: order.address, city: order.city, zone: order.zone,
-        notes: order.notes || null,
-        method: order.method,
-        txn_id: order.txnId || null,
-        coupon_code: order.couponCode || null,
-        subtotal: order.subtotal,
-        discount: order.discount || 0,
-        delivery: order.delivery || 0,
-        total: order.total,
-        status: "received",
-        lines: order.lines,
-      };
-      // Plain INSERT — no .select(). Anon checkout has no SELECT policy on
-      // orders (intentional: guests can't read orders), so RETURNING would
-      // fail with an RLS error. We build the record locally from the row we
-      // sent, since the DB stores it as-is.
-      const { error } = await supabase.from("orders").insert(row);
-      if (error) throw error;
+      // Prices, discount, delivery and total are computed by the server; we
+      // only send what the customer chose. The server returns the real record.
+      const headers = { "Content-Type": "application/json" };
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+      }
+      let res;
+      try {
+        res = await fetch("/api/orders", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            name: order.name, phone: order.phone, email: order.email || "",
+            address: order.address, city: order.city, zone: order.zone,
+            notes: order.notes || "", method: order.method, txnId: order.txnId || "",
+            couponCode: order.couponCode || null,
+            lines: (order.lines || []).map((l) => ({
+              productId: l.productId, weightLabel: l.weightLabel, qty: l.qty, name: l.name,
+            })),
+          }),
+        });
+      } catch {
+        throw new Error("Network error — your order was NOT placed. Please try again.");
+      }
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(out.error || "Could not place the order.");
       const record = rowToOrder({
-        ...row,
-        created_at: new Date().toISOString(),
+        id: out.order.id, user_id: user?.id || null, name: out.order.name,
+        phone: order.phone, email: order.email || null, address: order.address,
+        city: order.city, zone: order.zone, notes: order.notes || null,
+        method: out.order.method, txn_id: order.txnId || null,
+        coupon_code: order.couponCode || null,
+        subtotal: out.order.subtotal, discount: out.order.discount,
+        delivery: out.order.delivery, total: out.order.total,
+        status: "received", lines: out.order.lines, created_at: out.order.createdAt,
       });
       setOrders((curr) => [record, ...curr]);
-      // Fire-and-forget email receipts. Never block the success page on
-      // SMTP — if the email fails the order is still safely in Supabase.
-      fetch("/api/order-placed", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: record.id,
-          name: order.name,
-          email: order.email || null,
-          phone: order.phone,
-          address: order.address,
-          city: order.city,
-          zone: order.zone,
-          notes: order.notes,
-          method: order.method,
-          txnId: order.txnId || null,
-          lines: order.lines,
-          subtotal: order.subtotal,
-          discount: order.discount || 0,
-          delivery: order.delivery || 0,
-          total: order.total,
-        }),
-      }).catch(() => {
-        /* offline / network issue — silent. */
-      });
       return record;
     },
 
@@ -204,13 +187,12 @@ export function AuthProvider({ children }) {
       // Fire-and-forget status email to the customer (only if we have
       // their email on the order). Never block the admin UI on SMTP.
       if (target?.email) {
+        const { data } = await supabase.auth.getSession();
+        const token = data?.session?.access_token;
         fetch("/api/order-status", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            order: { id: target.id, name: target.name, email: target.email },
-            status,
-          }),
+          headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ orderId: target.id, status }),
         }).catch(() => {
           /* network issue — silent */
         });

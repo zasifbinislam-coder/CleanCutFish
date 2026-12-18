@@ -58,7 +58,7 @@ export default function CheckoutPage() {
       alert("Could not place order: " + (err?.message || "unknown error"));
       return;
     }
-    setPlaced({ id: record.id, name: record.name, method, total });
+    setPlaced({ id: record.id, name: record.name, method, total: record.total });
     clear();
   }
 
